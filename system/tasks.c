@@ -249,8 +249,12 @@ OsTask *osTaskCreateDynamic(void (*function)(void*), void *param, uint16_t stack
 {
     uint16_t size = OS_TASK_MEMORY(stackSize);
 
+    // the idle task finds either nothing or all of it, never a half
+    OS_CRITICAL {
+        osTaskReaper = osTaskReap;
+    }
+
     // do not count on the idle task, it may not get a chance to run for a long time
-    osTaskReaper = osTaskReap;
     osTaskReap();
 
     void *memory = osMalloc(size);

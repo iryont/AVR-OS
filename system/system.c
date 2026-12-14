@@ -87,9 +87,17 @@ void osRun(void)
 
     while(1) {
 #if OS_CFG_DYNAMIC
-        // free the memory used by tasks which are gone, if there were any
-        if(osTaskReaper)
-            osTaskReaper();
+        // free the memory used by tasks which are gone, if there were any.
+        // the pointer is set by whoever creates the first dynamic task, which
+        // must not happen between reading one byte of it and the other.
+        void (*reaper)(void);
+
+        OS_CRITICAL {
+            reaper = osTaskReaper;
+        }
+
+        if(reaper)
+            reaper();
 #endif
         osIdleHook();
     }
