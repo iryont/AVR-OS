@@ -2,6 +2,7 @@
 #
 #   make # builds main.c
 #   make APP=examples/blink.c # builds another application
+#   make APP="app/main.c app/uart.c" # an application made of several files, named after the first one
 #   make MCU=atmega1284p F_CPU=20000000UL
 #   make OPTIONS="-DOS_CFG_TICK_HZ=100 -DOS_CFG_AGING=0"
 #   make flash PORT=COM3 # uploads it using the bootloader of Arduino Mega 2560
@@ -32,7 +33,7 @@ PYTHON      ?= python3
 endif
 
 BUILD       := build/$(MCU)
-NAME        := $(basename $(notdir $(APP)))
+NAME        := $(basename $(notdir $(firstword $(APP))))
 TARGET      := $(BUILD)/$(NAME)
 HEX         ?= $(TARGET).hex
 
