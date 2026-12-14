@@ -32,9 +32,14 @@
 
 #define PHASES 200
 
+#define FIRST 200
+#define LAST 1800
+#define STEP 3
+
 static uint8_t memoryMain[OS_TASK_MEMORY(TEST_STACK)];
 
 static OsSemaphore semaphore;
+static void *blocks[80];
 
 static volatile uint16_t finished = 0;
 
@@ -83,11 +88,80 @@ static void firstTask(void)
     }
 }
 
+// memory of a dynamic task which is gone is there for the next one, no matter
+// when it is asked for: the heap has a room for a single task here, the task
+// which used it is dead and another one is created by a task woken up by an
+// interrupt. So it finds the idle task at every step of releasing that memory.
+static void nextTask(void)
+{
+    // fill the heap with blocks of the size a task takes, then make a room for one of them
+    uint8_t count = 0;
+    while(count < sizeof(blocks) / sizeof(blocks[0]) && (blocks[count] = osMalloc(OS_TASK_MEMORY(TEST_STACK))) != NULL)
+        count++;
+
+    testNumber("blocks", count);
+    TEST_ASSERT(count > 2 && count < sizeof(blocks) / sizeof(blocks[0]));
+    osFree(blocks[--count]);
+
+    uint16_t trials = 0;
+    uint16_t alive = 0;
+    uint16_t refused = 0;
+    uint16_t firstRefused = 0;
+    uint16_t lastRefused = 0;
+
+    for(uint16_t counts = FIRST; counts <= LAST; counts += STEP) {
+        // less important than we are, it does not run until it is resumed and we wait
+        OsTask *first = osTaskCreateDynamic(job, NULL, TEST_STACK, 1);
+        TEST_ASSERT(first != NULL);
+        osTaskSuspend(first);
+
+        // we are woken up right after the tick, the next one is a long way off
+        osDelay(1);
+
+        // the task runs and leaves, the idle task finds it dead and the interrupt gets in the way
+        osTaskResume(first);
+        testInterruptStart(counts);
+        osSemaphoreTake(&semaphore, OS_WAIT_FOREVER);
+        testInterruptStop();
+
+        // (the handle is good for reading as long as nobody took that memory)
+        uint8_t dead = osTaskGetState(first) == OS_TASK_DEAD;
+        OsTask *second = osTaskCreateDynamic(job, NULL, TEST_STACK, 1);
+
+        trials++;
+        if(!dead) {
+            // too early, the first one is still there: no room for another one indeed
+            TEST_ASSERT(second == NULL);
+            alive++;
+        } else if(!second) {
+            // gone, but its memory is nowhere to be found
+            if(!refused)
+                firstRefused = counts;
+
+            lastRefused = counts;
+            refused++;
+        }
+
+        // both are gone and so is their memory
+        osDelay(2);
+    }
+
+    testNumber("trials", trials);
+    testNumber("first task still alive", alive);
+    testNumber("refused with the first task dead", refused);
+    testNumber("first refused at", firstRefused);
+    testNumber("last refused at", lastRefused);
+
+    TEST_ASSERT(alive > 0 && alive < trials);
+    TEST_ASSERT(refused == 0);
+}
+
 static void mainTask(void *param)
 {
     (void)param;
 
     firstTask();
+    nextTask();
 
     // over: whoever starts us again (the reset button of the real thing) starts from scratch
     boots = 0;

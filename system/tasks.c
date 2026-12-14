@@ -276,16 +276,20 @@ void osTaskReap(void)
     while(1) {
         OsTask *task;
 
+        // taken off the list and released at once: in between the memory
+        // would be known to nobody but us, and we might get preempted by
+        // somebody who needs it (or deleted, which would lose it for good).
+        // one task at a time, so interrupts do not have to wait for long.
         OS_CRITICAL {
             task = osDeadList;
-            if(task)
+            if(task) {
                 osDeadList = task->next;
+                osFree(task->stack);
+            }
         }
 
         if(!task)
             break;
-
-        osFree(task->stack);
     }
 }
 #endif
