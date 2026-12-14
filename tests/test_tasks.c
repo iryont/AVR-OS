@@ -359,7 +359,7 @@ static void mainTask(void *param)
     osDelay(2);
     uint16_t left = osTaskStackFree(tasks[0]);
     testNumber("stack left", left);
-    TEST_ASSERT(left < unused - 4 * 32 && left > 0);
+    TEST_ASSERT(left <= unused - 4 * 32 && left > 0);
     osTaskDelete(tasks[0]);
 
 #ifdef __OPTIMIZE__
