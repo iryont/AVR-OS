@@ -29,6 +29,10 @@ Additional build of the test with given flags, for a single microcontroller only
     // VARIANT: name -DOS_CFG_AGING=0
     // VARIANT: name@atmega2560 -DOS_CFG_AGING=0
 
+Build with given flags which the compiler has to refuse, nothing is executed:
+
+    // REFUSED: name -DTEST_MS=70000
+
 Skip the default build and run the variants only:
 
     // ONLY:
@@ -69,7 +73,7 @@ SIMAVR_FLAGS = ["-Wl,--undefined=_mmcu,--section-start=.mmcu=0x910000"]
 
 
 class Job:
-    def __init__(self, mcu, test, variant, flags, timeout, simulate=True, hardware=False):
+    def __init__(self, mcu, test, variant, flags, timeout, simulate=True, hardware=False, refused=False):
         self.mcu = mcu
         self.test = test
         self.variant = variant
@@ -77,6 +81,7 @@ class Job:
         self.timeout = timeout
         self.simulate = simulate
         self.hardware = hardware
+        self.refused = refused
         self.name = "%s[%s]" % (os.path.splitext(os.path.basename(test))[0], variant)
         self.passed = False
         self.output = ""
@@ -84,27 +89,27 @@ class Job:
 
 
 def parse(test):
-    """Returns build variants of the test as (name, flags) and its timeout."""
+    """Returns build variants of the test as (name, flags, refused) and its timeout."""
     flags, variants, only, timeout = [], [], False, 120
 
     with open(test, encoding="utf-8") as source:
         for line in source:
-            match = re.match(r"\s*//\s*(FLAGS|VARIANT|ONLY|TIMEOUT):\s*(.*)", line)
+            match = re.match(r"\s*//\s*(FLAGS|VARIANT|REFUSED|ONLY|TIMEOUT):\s*(.*)", line)
             if not match:
                 continue
 
             key, value = match.group(1), match.group(2).split()
             if key == "FLAGS":
                 flags += value
-            elif key == "VARIANT":
-                variants.append((value[0], value[1:]))
+            elif key in ("VARIANT", "REFUSED"):
+                variants.append((value[0], value[1:], key == "REFUSED"))
             elif key == "ONLY":
                 only = True
             elif key == "TIMEOUT":
                 timeout = int(value[0])
 
     if not only:
-        variants.insert(0, ("default", []))
+        variants.insert(0, ("default", [], False))
 
     def merge(extra):
         # sources which come along with a variant are given relative to the repository
@@ -114,7 +119,7 @@ def parse(test):
         redefined = {flag.split("=")[0] for flag in extra if flag.startswith("-D")}
         return [flag for flag in flags if flag.split("=")[0] not in redefined] + extra
 
-    return [(name, merge(extra)) for name, extra in variants], timeout
+    return [(name, merge(extra), refused) for name, extra, refused in variants], timeout
 
 
 def run(job, gcc, simavr, build, cflags, clock):
@@ -135,6 +140,13 @@ def run(job, gcc, simavr, build, cflags, clock):
     command += CFLAGS + cflags + (SIMAVR_FLAGS if job.simulate else []) + job.flags + sources + ["-o", elf]
 
     compiled = subprocess.run(command, capture_output=True, text=True)
+    if job.refused:
+        # what the compiler said is all there is to it
+        job.passed = compiled.returncode != 0
+        job.output = compiled.stderr if job.passed else "build was expected to fail"
+        job.seconds = time.time() - started
+        return job
+
     if compiled.returncode != 0:
         job.output = "build failed:\n" + compiled.stdout + compiled.stderr
         return job
@@ -203,13 +215,13 @@ def main():
 
         variants, timeout = parse(test)
         for mcu in arguments.mcu or sorted(TARGETS):
-            for variant, flags in variants:
+            for variant, flags, refused in variants:
                 variant, _, only = variant.partition("@")
                 if only and only != mcu:
                     continue
 
                 if not arguments.hardware:
-                    jobs.append(Job(mcu, test, variant, flags, timeout))
+                    jobs.append(Job(mcu, test, variant, flags, timeout, refused=refused))
                 elif variant == "default":
                     jobs.append(Job(mcu, test, "hardware", flags + ["-DTEST_HARDWARE"], 0, simulate=False, hardware=True))
 

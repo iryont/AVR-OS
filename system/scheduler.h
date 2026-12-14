@@ -34,8 +34,18 @@ extern "C" {
 #define OS_NO_WAIT      ((OsTick)0)
 #define OS_WAIT_FOREVER ((OsTick)-1)
 
-// milliseconds to ticks, rounded up
-#define OS_MS(ms) ((OsTick)(((ms) * (uint32_t)OS_CFG_TICK_HZ + 999) / 1000))
+// milliseconds to ticks, rounded up. More of them than a timeout can take
+// would silently turn into something else (a few seconds or OS_WAIT_FOREVER),
+// so it does not compile instead - as long as the compiler knows the number.
+#define OS_MS(ms)                                                                        \
+    (__builtin_constant_p(ms)                                                            \
+        ? (OS_MS_EXACT(ms) >= OS_WAIT_FOREVER ? osMsTooLong() : (OsTick)OS_MS_EXACT(ms)) \
+        : (OsTick)(((ms) * (uint32_t)OS_CFG_TICK_HZ + 999) / 1000))
+
+#define OS_MS_EXACT(ms) (((ms) * 1ULL * OS_CFG_TICK_HZ + 999) / 1000)
+
+// never called, it is here for what the compiler says about it
+OsTick osMsTooLong(void) __attribute__ ((error("OS_MS: more milliseconds than a timeout can take")));
 
 // an interrupt handler which wakes tasks up. Tasks woken by the handler get
 // the processor as soon as it returns, not with the next tick. Only functions
