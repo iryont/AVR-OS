@@ -63,7 +63,7 @@ is ready to run is the one running. Priority 0 belongs to the idle task.
 | `osTaskCreate(function, param, memory, size, priority)` | New task using given memory, `NULL` if the memory is too small. Safe to call at any time, tasks included. |
 | `osTaskCreateDynamic(function, param, stackSize, priority)` | New task using the heap, `NULL` if there is not enough of it. Memory is released once the task is gone. |
 | `osTaskDelete(task)` / `osTaskExit()` | Removes the task (`NULL`: the current one). Mutexes it owns go to the tasks waiting for them. |
-| `osTaskSuspend(task)` / `osTaskResume(task)` | Suspended task does not run until resumed. Whatever it was waiting for, it stops waiting (and gets a timeout). `osMutexLock` and `osDelayUntil` have no way to tell, so they go on waiting once the task is resumed. |
+| `osTaskSuspend(task)` / `osTaskResume(task)` | Suspended task does not run until resumed. Whatever it was waiting for, it stops waiting (and gets a timeout). `osMutexLock` and `osDelayUntil` have no way to tell, so they go on waiting once the task is resumed. Interrupt handlers use `osTaskResumeFromISR(task)`. |
 | `osTaskSetPriority(task, priority)` / `osTaskGetPriority(task)` | |
 | `osTaskGetState(task)` | `OS_TASK_RUNNING`, `_READY`, `_BLOCKED`, `_SUSPENDED` or `_DEAD` |
 | `osTaskCurrent()` | |
@@ -96,6 +96,7 @@ osSemaphoreInit(&semaphore, 0, 1); // initial count and the limit, a limit of 1 
 if(osSemaphoreTake(&semaphore, timeout))
 osSemaphoreGive(&semaphore);
 osSemaphoreGiveFromISR(&semaphore);
+uint8_t count = osSemaphoreCount(&semaphore); // how many times it can be taken right now
 ```
 
 ### Queue
@@ -108,17 +109,19 @@ if(osQueueSend(&queue, &message, timeout)) // waits for a room if the queue is f
 if(osQueueReceive(&queue, &message, timeout)) // waits for a message if the queue is empty
 osQueueSendFromISR(&queue, &message); // never waits, false if there is no room
 osQueueReceiveFromISR(&queue, &message);
+uint8_t count = osQueueCount(&queue); // messages which wait in the queue
 ```
 Messages are copied. A message sent to a task which is already waiting for it goes straight to
 that task, without visiting the queue.
 
 ### Event
 ```c
-OsEvent event; // eight flags, filled with zeros is ready to use
+OsEvent event; // eight flags, filled with zeros is ready to use, osEventInit otherwise
 uint8_t flags = osEventWait(&event, 0x03, OS_EVENT_ALL, timeout); // flags which ended the wait, 0 on timeout
 osEventSet(&event, 0x01);
 osEventSetFromISR(&event, 0x02);
 osEventClear(&event, 0xff);
+flags = osEventGet(&event); // flags which are set right now, none of them is cleared
 ```
 Waits for any of the flags (`OS_EVENT_ANY`) or for all of them (`OS_EVENT_ALL`). Flags the task
 has been waiting for are cleared once it gets them, unless `OS_EVENT_KEEP` says otherwise.
@@ -128,6 +131,7 @@ has been waiting for are cleared once it gets them, unless `OS_EVENT_KEEP` says 
 OsTimer timer;
 osTimerStart(&timer, delay, period, function, param); // period of 0: just once
 osTimerStop(&timer);
+if(osTimerActive(&timer)) // started and still going to call the function
 ```
 The function is called by the tick interrupt: it has to be short, it cannot wait for anything
 and it is limited to functions with `FromISR` suffix.
@@ -166,6 +170,9 @@ Waking a task up means two context switches, there and back: about 750 cycles fo
 of a fast serial port: the handler above takes more than half of the processor at 115200 baud. A handler which
 collects the bytes and wakes the task up once a line is complete takes about 110 cycles per byte instead, which
 is what `examples/uart.c` does.
+
+`OS_CRITICAL { ... }` is a block executed with interrupts disabled, they are back the way they were once it ends.
+It is what the kernel uses itself and what a task needs to share more than a single byte with a handler.
 
 ### Configuration
 Options are located in `system/config.h`, all of them can be set by the compiler as well (`-DOS_CFG_TICK_HZ=100`).
