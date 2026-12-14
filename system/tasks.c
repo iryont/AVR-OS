@@ -91,10 +91,14 @@ OsTask *osTaskCreate(void (*function)(void*), void *param, void *memory, uint16_
 
 static void osTaskDetach(OsTask *task)
 {
-    if((task->state & OS_TASK_STATE) == OS_TASK_READY)
+    if((task->state & OS_TASK_STATE) == OS_TASK_READY) {
+        // not waiting anymore: whatever it was, the task has got it already
         osListRemove(&osReadyList, task);
-    else
+    } else {
+        // whatever the task was waiting for, it did not get it
+        task->result = false;
         osUnblock(task);
+    }
 }
 
 void osTaskDelete(OsTask *task)
@@ -149,9 +153,6 @@ void osTaskSuspend(OsTask *task)
         uint8_t state = task->state & OS_TASK_STATE;
         if(task != &osIdleTask && state != OS_TASK_SUSPENDED && state != OS_TASK_DEAD) {
             osTaskDetach(task);
-
-            // whatever the task was waiting for, it did not get it
-            task->result = false;
             task->state = OS_TASK_SUSPENDED;
 
             if(task == osCurrentTask)
