@@ -58,8 +58,9 @@ TARGETS = {
 
 # -std=gnu11 is added for tests written in C only: the compiler refuses it for C++,
 # and a standard of C++ for the C sources which are compiled along with the test
+# (-mrelax as in the Makefile: the linker shortens calls and jumps)
 CFLAGS = [
-    "-Os", "-Wall", "-Wextra", "-Werror", "-g",
+    "-Os", "-mrelax", "-Wall", "-Wextra", "-Werror", "-g",
     "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
 ]
 

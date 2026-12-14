@@ -46,10 +46,12 @@ OBJECTS     := $(addprefix $(BUILD)/,$(notdir $(SOURCES:.c=.o)))
 
 VPATH       := $(sort $(dir $(SOURCES)))
 
-# the linker is told how to optimize as well, that is where the code is generated with -flto
-CFLAGS      := -mmcu=$(MCU) -DF_CPU=$(F_CPU) $(OPTIONS) $(OPTIMIZE) -std=gnu11 -g -Wall -Wextra \
+# -mrelax: the linker turns call and jmp into rcall and rjmp wherever the target is
+# close enough, which is nearly everywhere in the kernel. The linker is told how to
+# optimize as well, that is where the code is generated with -flto.
+CFLAGS      := -mmcu=$(MCU) -DF_CPU=$(F_CPU) $(OPTIONS) $(OPTIMIZE) -mrelax -std=gnu11 -g -Wall -Wextra \
                -ffunction-sections -fdata-sections -MMD -MP
-LDFLAGS     := -mmcu=$(MCU) $(OPTIMIZE) -Wl,--gc-sections -Wl,-Map=$(TARGET).map
+LDFLAGS     := -mmcu=$(MCU) $(OPTIMIZE) -mrelax -Wl,--gc-sections -Wl,-Map=$(TARGET).map
 
 # A bootloader is reached through a serial port and the flash is not ours to erase.
 # A programmer finds its way on its own (add whatever it needs to AVRDUDE_FLAGS).
