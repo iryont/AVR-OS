@@ -8,7 +8,7 @@
 * Static or dynamic allocation, the kernel itself never needs a heap
 * Stack overflow detection and stack usage measurement
 * The processor sleeps whenever there is nothing to do
-* Relatively small and simple to learn from: about 1500 lines, 2-4 kB of flash, 21 bytes per task
+* Relatively small and simple to learn from: about 1500 lines, 2-5 kB of flash, 21 bytes per task
 
 ### Supported devices
 * ATmega2560 (and 640/1280/1281/2561 which share its peripherals)
@@ -20,7 +20,7 @@ for instance) should work as they are, they just do not get tested.
 
 ### Supported compilers
 * avr-gcc, the newer the better. Built from the console on both Linux and Windows, no IDE is needed.
-  Tested with 16.1 (from `-O0` to `-O3`, with link time optimization and from a C++ application), 7.3 and 5.4.
+  Tested with 16.1 (from `-O0` to `-O3`, with link time optimization and from a C++ application), 14.2, 7.3 and 5.4.
 
 ### How to use it?
 ```c
@@ -31,6 +31,8 @@ static uint8_t memory[OS_TASK_MEMORY(128)];
 
 static void blink(void *parameters)
 {
+    (void)parameters;
+
     DDRB |= (1 << PB7);
 
     while(1) {
@@ -61,7 +63,7 @@ is ready to run is the one running. Priority 0 belongs to the idle task.
 | `osTaskCreate(function, param, memory, size, priority)` | New task using given memory, `NULL` if the memory is too small. Safe to call at any time, tasks included. |
 | `osTaskCreateDynamic(function, param, stackSize, priority)` | New task using the heap, `NULL` if there is not enough of it. Memory is released once the task is gone. |
 | `osTaskDelete(task)` / `osTaskExit()` | Removes the task (`NULL`: the current one). Mutexes it owns go to the tasks waiting for them. |
-| `osTaskSuspend(task)` / `osTaskResume(task)` | Suspended task does not run until resumed. Whatever it was waiting for, it stops waiting (and gets a timeout). |
+| `osTaskSuspend(task)` / `osTaskResume(task)` | Suspended task does not run until resumed. Whatever it was waiting for, it stops waiting (and gets a timeout). `osMutexLock` and `osDelayUntil` have no way to tell, so they go on waiting once the task is resumed. |
 | `osTaskSetPriority(task, priority)` / `osTaskGetPriority(task)` | |
 | `osTaskGetState(task)` | `OS_TASK_RUNNING`, `_READY`, `_BLOCKED`, `_SUSPENDED` or `_DEAD` |
 | `osTaskCurrent()` | |
@@ -71,8 +73,9 @@ is ready to run is the one running. Priority 0 belongs to the idle task.
 | `osYield()` | Gives the processor to another task of the same priority. |
 | `osTickCount()` | Number of ticks since the system is running. |
 
-`OS_MS(ms)` converts milliseconds to ticks. Timeouts are given in ticks, `OS_NO_WAIT` and
-`OS_WAIT_FOREVER` are timeouts as well.
+`OS_MS(ms)` converts milliseconds to ticks, rounded up. Timeouts are given in ticks, `OS_NO_WAIT` and
+`OS_WAIT_FOREVER` are timeouts as well. A constant which is more than a timeout can take (65534 ticks
+with the 16-bit counter) does not compile, instead of turning into a much shorter delay.
 
 ### Mutex
 ```c
@@ -142,7 +145,7 @@ void *memory = osMalloc(64); // malloc and free which can be used by tasks
 osFree(memory);
 ```
 Pools take constant time, never fragment and work everywhere, interrupt handlers included.
-Blocks have to be two bytes at least. Every object which comes with `Init` comes with `Create` and `Destroy`
+Blocks have to be two bytes at least. Mutexes, semaphores, queues and events come with `Create` and `Destroy`
 using the heap as well: `osMutexCreate`, `osSemaphoreCreate`, `osQueueCreate`, `osEventCreate`.
 
 ### Interrupts
@@ -183,7 +186,7 @@ must not wait for anything) and `osStackOverflowHook(task)` is called once a sta
 
 ### Tick
 The tick is what the time is measured with, it has nothing to do with how fast the system reacts. A task woken up by
-an interrupt, a semaphore or a message runs right away - about 450 cycles after the interrupt (28 microseconds at 16 MHz),
+an interrupt, a semaphore or a message runs right away - about 380 cycles after the interrupt (24 microseconds at 16 MHz),
 no matter how long the tick is. There are only three things the tick is needed for: delays and timeouts, turns of
 tasks of equal priority which never sleep, and aging.
 
@@ -193,9 +196,9 @@ One millisecond (the default) is a good choice for nearly everything. What the o
 |---|---|---|---|
 | 100 | 10 ms | 0.1% | 11 minutes |
 | 250 | 4 ms | 0.2% | 4 minutes |
-| 1000 | 1 ms | 1.0% | 65 seconds |
-| 2000 | 0.5 ms | 2.0% | 32 seconds |
-| 10000 | 0.1 ms | 9.8% | 6 seconds |
+| 1000 | 1 ms | 0.9% | 65 seconds |
+| 2000 | 0.5 ms | 1.7% | 32 seconds |
+| 10000 | 0.1 ms | 8.6% | 6 seconds |
 
 * Slower is for devices running on a battery: every tick wakes the processor up, needed or not.
 * Faster is hardly ever the answer. Something which has to happen every 100 microseconds, or exactly 250 microseconds
@@ -230,24 +233,34 @@ which keeps an eye on them.
 
 | | Default | Minimal |
 |---|---|---|
-| Switch to another task and back (yield) | 515 (32.2 us) | 455 (28.4 us) |
-| Semaphore given to the task it wakes up | 420 (26.3 us) | 390 (24.4 us) |
-| Interrupt to the task it wakes up | 454 (28.4 us) | 424 (26.5 us) |
-| Mutex lock and unlock | 219 (13.7 us) | 115 (7.2 us) |
-| Semaphore give and take | 120 (7.5 us) | 110 (6.9 us) |
-| Queue send and receive | 372 (23.3 us) | 352 (22.0 us) |
-| Tick with nothing to do | 156 (9.8 us) | 132 (8.3 us) |
-| Flash: kernel / everything | 2.2 kB / 4.0 kB | 1.5 kB / 2.5 kB |
+| Switch to another task and back (yield) | 491 (30.7 us) | 417 (26.1 us) |
+| Semaphore given to the task it wakes up | 372 (23.3 us) | 335 (20.9 us) |
+| Interrupt to the task it wakes up | 380 (23.8 us) | 343 (21.4 us) |
+| Mutex lock and unlock | 130 (8.1 us) | 82 (5.1 us) |
+| Semaphore give and take | 67 (4.2 us) | 67 (4.2 us) |
+| Queue send and receive | 187 (11.7 us) | 187 (11.7 us) |
+| Tick with nothing to do | 136 (8.5 us) | 108 (6.8 us) |
+| Flash: kernel / everything | 2.3 kB / 4.7 kB | 1.6 kB / 2.7 kB |
 | Memory: task / mutex / semaphore / queue / event | 21 / 6 / 4 / 8 / 3 | 16 / 4 / 4 / 8 / 3 |
 
-Parts which are not used do not make it to the flash, the heap included (as long as the linker is allowed to drop
+Flash is what gets linked when every function is in use (`malloc` of avr-libc included, which is 0.6 kB of it).
+Parts which are not used do not make it there, the heap included (as long as the linker is allowed to drop
 them, which is what the Makefile does). Application which blinks takes 2.1 kB of flash
 and 160 bytes of memory, stack of the task included. Interrupts are never disabled for long: with a dozen of busy tasks and
 a tick ten times faster than usual, handlers had to wait about 1200 cycles at most (75 microseconds).
 
-The context of a task which waits takes 21 bytes of its stack (20 with a 16-bit program counter), about 50 once the task
+A task which waits takes 25 bytes of its stack (23 with a 16-bit program counter), 42 (40) once it
 got preempted - on top of what the task needs itself. Interrupt handlers use the stack of whoever is running. `OS_STACK_MIN` is the smallest
 stack accepted, 128 bytes is a good place to start and `osTaskStackFree` tells how much of it is really needed.
+
+The compiler has a say as well. `make OPTIMIZE=...` is how it is told, `-Os` is the default:
+
+| `OPTIMIZE` | Flash of `main.c` | Yield and back | Interrupt to task | Mutex | Queue |
+|---|---|---|---|---|---|
+| `-Os` | 3252 | 491 | 380 | 130 | 187 |
+| `-Os -flto` | 2936 | 493 | 368 | 91 | 164 |
+| `-O2` | 4052 | 451 | 368 | 142 | 210 |
+| `-O2 -flto` | 3738 | 436 | 358 | 95 | 162 |
 
 ### Building
 ```
@@ -255,9 +268,12 @@ make # main.c for ATmega2560 at 16 MHz
 make APP=examples/uart.c # another application
 make MCU=atmega1284p F_CPU=20000000UL # another microcontroller
 make OPTIONS="-DOS_CFG_TICK_HZ=100" # another configuration
+make OPTIMIZE="-Os -flto" # smaller and a bit faster
 make flash PORT=COM3 # upload using the bootloader of Arduino Mega 2560 (/dev/ttyACM0 on Linux)
 make flash PROGRAMMER=usbasp # upload using a programmer
 make list # disassembly mixed with the source
+make sizes # flash and memory taken by every file
+make sim # run it in simavr
 ```
 Works the same on Linux and Windows (`cmd.exe` included). All it takes is avr-gcc with avr-libc, make and avrdude.
 There are [portable builds](https://github.com/ZakKemble/avr-gcc-build/releases) of the current avr-gcc for both
@@ -270,13 +286,14 @@ a much older one. To use the system somewhere else compile `system/*.c` along wi
 python tests/run.py
 ```
 Every test is a firmware executed by [simavr](https://github.com/buserror/simavr), for both microcontrollers and
-in several configurations (71 builds in total, `main.c` and the examples have to build without warnings on top
+in several configurations (125 builds in total, `main.c` and the examples have to build without warnings on top
 of that). They check every register survives a context switch while tasks get
 preempted by two unrelated interrupts, exact timing of delays and timeouts, priority inheritance (and that
 priority inversion really happens without it), overflow of the tick counter, the whole system located above the
-first 128 kB of ATmega2560 (where pointers to functions do not reach on their own) and a long run of everything
-at once with a tick ten times faster than usual. `--cflags` makes it possible to test other compiler options and
-`--toolchain` another compiler.
+first 128 kB of ATmega2560 (where pointers to functions do not reach on their own), tasks suspended, resumed and
+reprioritized at random in the middle of whatever they do and a long run of everything at once with a tick ten
+times faster than usual. `--cflags` makes it possible to test other compiler options and `--toolchain` another
+compiler.
 
 The very same tests run on the real thing:
 ```
@@ -295,8 +312,13 @@ which depends on the hardware the most.
   deleted keeps it as well.
 * Handle of a dynamic task is good as long as the task is, do not keep it if the task is going to leave on its own.
 * Flags of an event are not counted: setting a flag which is already set changes nothing.
-* A stack overflow is detected once the task gives the processor away, which is after the fact. Whatever is
-  located below the stack might be damaged by then.
+* A stack overflow is detected once the task gives the processor away. Registers which do not fit anymore are
+  known before they are saved. Anything else (a deep call, a buffer bigger than the stack) is known after the fact,
+  whatever is located below the stack might be damaged by then. The hook runs on the very stack which has
+  overflowed, so it should not need much of it.
+* `osTaskSuspend(NULL)` is not a way of waiting for `osTaskResume`: a task which is not suspended yet misses it
+  and sleeps forever. A semaphore is.
+* A queue holds one message at least, a length of zero does not make a rendezvous.
 * Functions of avr-libc which keep their state (`strtok`, `rand`...) are shared by all the tasks.
 * The idle task uses idle sleep mode. The tick does not run in deeper ones, so they need `osIdleHook` of your own.
 
