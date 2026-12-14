@@ -53,7 +53,15 @@ struct OsTask;
 // and the address the context switch returns to
 #define OS_CONTEXT_SIZE (18 + OS_PC_SIZE)
 
-// interrupts
+// registers of the timer selected by OS_CFG_TICK_TIMER
+#define OS_CONCAT_(a, b, c) a##b##c
+#define OS_CONCAT(a, b, c) OS_CONCAT_(a, b, c)
+#define OS_TIMER(prefix, suffix) OS_CONCAT(prefix, OS_CFG_TICK_TIMER, suffix)
+
+// interrupts. The handler of the tick is located in scheduler.c: being
+// the interrupt itself rather than a function called by it saves a call.
+#define OS_PORT_TICK_ISR ISR(OS_TIMER(TIMER, _COMPA_vect))
+
 void osPortTickStart(void);
 
 // stack
@@ -80,7 +88,7 @@ static inline void osPortCopy(void *to, const void *from, uint8_t size)
 
 // context switch, interrupts have to be disabled
 // returns once the previous task is running again, with the result it has been woken up with
-uint8_t osPortSwitch(struct OsTask *next, struct OsTask *prev);
+uint8_t osPortSwitch(struct OsTask *prev, struct OsTask *next);
 
 #ifdef __cplusplus
 }

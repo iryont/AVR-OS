@@ -28,11 +28,6 @@
 #error "F_CPU is not defined, the tick cannot be derived without it (e.g. -DF_CPU=16000000UL)"
 #endif
 
-// registers of the timer selected by OS_CFG_TICK_TIMER
-#define OS_CONCAT_(a, b, c) a##b##c
-#define OS_CONCAT(a, b, c) OS_CONCAT_(a, b, c)
-#define OS_TIMER(prefix, suffix) OS_CONCAT(prefix, OS_CFG_TICK_TIMER, suffix)
-
 #if OS_CFG_TICK_TIMER == 0 || OS_CFG_TICK_TIMER == 2
 #define OS_TIMER_RANGE 256
 #else
@@ -105,8 +100,8 @@
 #endif
 
 // members of the task the context switch deals with
-_Static_assert(offsetof(OsTask, sp) == 0, "sp has to be the first member of OsTask");
-_Static_assert(offsetof(OsTask, result) == 2, "result has to follow sp in OsTask");
+_Static_assert(offsetof(OsTask, sp) == 2, "sp has to be the second member of OsTask");
+_Static_assert(offsetof(OsTask, result) == 4, "result has to follow sp in OsTask");
 
 void osPortTickStart(void)
 {
@@ -190,8 +185,8 @@ uint8_t *osPortStackInit(uint8_t *top, void (*function)(void*), void *param)
 // the value returned to the task which is back is the result it has been
 // woken up with. It saves the callers from keeping anything on the stack
 // just to find that out: blocking is a chain of jumps which ends up here.
-uint8_t osPortSwitch(OsTask *next __attribute__ ((unused)), OsTask *prev __attribute__ ((unused))) __attribute__ ((naked, noinline));
-uint8_t osPortSwitch(OsTask *next __attribute__ ((unused)), OsTask *prev __attribute__ ((unused)))
+uint8_t osPortSwitch(OsTask *prev __attribute__ ((unused)), OsTask *next __attribute__ ((unused))) __attribute__ ((naked, noinline));
+uint8_t osPortSwitch(OsTask *prev __attribute__ ((unused)), OsTask *next __attribute__ ((unused)))
 {
     asm volatile (
         "push  r2                       \n\t"
@@ -212,17 +207,17 @@ uint8_t osPortSwitch(OsTask *next __attribute__ ((unused)), OsTask *prev __attri
         "push  r17                      \n\t"
         "push  r28                      \n\t"
         "push  r29                      \n\t"
-        "movw  r30, r22                 \n\t"
-        "in    r0, __SP_L__             \n\t"
-        "std   z+0, r0                  \n\t"
-        "in    r0, __SP_H__             \n\t"
-        "std   z+1, r0                  \n\t"
         "movw  r30, r24                 \n\t"
-        "ldd   r0, z+0                  \n\t"
+        "in    r0, __SP_L__             \n\t"
+        "std   z+2, r0                  \n\t"
+        "in    r0, __SP_H__             \n\t"
+        "std   z+3, r0                  \n\t"
+        "movw  r30, r22                 \n\t"
+        "ldd   r0, z+2                  \n\t"
         "out   __SP_L__, r0             \n\t"
-        "ldd   r0, z+1                  \n\t"
+        "ldd   r0, z+3                  \n\t"
         "out   __SP_H__, r0             \n\t"
-        "ldd   r24, z+2                 \n\t"
+        "ldd   r24, z+4                 \n\t"
         "pop   r29                      \n\t"
         "pop   r28                      \n\t"
         "pop   r17                      \n\t"
@@ -243,9 +238,4 @@ uint8_t osPortSwitch(OsTask *next __attribute__ ((unused)), OsTask *prev __attri
         "pop   r2                       \n\t"
         "ret                            \n\t"
     );
-}
-
-ISR(OS_TIMER(TIMER, _COMPA_vect))
-{
-    osTickHandler();
 }

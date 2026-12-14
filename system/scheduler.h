@@ -71,7 +71,6 @@ void osWake(OsTask *task, uint8_t result);
 void osReady(OsTask *task);
 uint8_t osDispatch(void);
 void osSchedule(uint8_t yield);
-void osTickHandler(void);
 
 #ifdef __cplusplus
 }

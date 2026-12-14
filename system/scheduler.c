@@ -158,21 +158,29 @@ static inline void osSettle(OsTask *task)
 // task is running again, with the result it has been woken up with.
 uint8_t osDispatch(void)
 {
+    OsTask *prev = osCurrentTask;
+
 #if OS_CFG_STACK_CHECK
-    // comes first, so there is nothing to be preserved while the hook is called
-    if(*osCurrentTask->stack != OS_STACK_FILL)
-        osStackOverflowHook(osCurrentTask);
+    // comes first, so there is nothing to be preserved while the hook is
+    // called: the task is read once again afterwards, on that path only
+    if(*prev->stack != OS_STACK_FILL) {
+        osStackOverflowHook(prev);
+        prev = osCurrentTask;
+    }
 #endif
 
-    // never empty, the idle task is either running or ready
-    OsTask *prev = osCurrentTask;
+    // the idle task is the one to run once the list is empty
     OsTask *next = osReadyList;
 
-    osReadyList = next->next;
+    if(next)
+        osReadyList = next->next;
+    else
+        next = &osIdleTask;
+
     next->state = OS_TASK_RUNNING;
     osCurrentTask = next;
 
-    return osPortSwitch(next, prev);
+    return osPortSwitch(prev, next);
 }
 
 // is there anybody to give the processor to?
@@ -183,23 +191,34 @@ static inline uint8_t osScheduleNeeded(uint8_t yield)
     return head && (uint8_t)(head->priority + yield) > osCurrentTask->priority;
 }
 
+// the current task goes back to the ready list, the first one on it gets
+// the processor: only once osScheduleNeeded said so. Kept apart from the
+// check, which is all there is to do most of the time and which does not
+// need any register to be saved on its own.
+static void osPreempt(uint8_t yield, OsTask *task) __attribute__ ((noinline));
+static void osPreempt(uint8_t yield, OsTask *task)
+{
+    osSettle(task);
+
+    // preempted task stays ahead of the tasks with the same priority, a task
+    // which yields goes behind them. Either way its place is behind the first
+    // one, which is the reason we are here: the search starts right after it.
+    // the idle task (nobody else has no priority at all) does not need a
+    // place on the list, it gets the processor back once the list is empty.
+    task->state = OS_TASK_READY;
+    if(task->priority)
+        osListInsert(&osReadyList->next, task, task->priority + 1 - yield);
+
+    osDispatch();
+}
+
 // gives the processor to the first task on the ready list if it is more
 // important than the current one (yield = 0) or at least as important as
 // the current one (yield = 1), in which case they take turns.
 void osSchedule(uint8_t yield)
 {
-    if(osScheduleNeeded(yield)) {
-        OsTask *task = osCurrentTask;
-
-        osSettle(task);
-
-        // preempted task stays ahead of the tasks with the same priority
-        // a task which yields goes behind them
-        task->state = OS_TASK_READY;
-        osListInsert(&osReadyList, task, task->priority + 1 - yield);
-
-        osDispatch();
-    }
+    if(osScheduleNeeded(yield))
+        osPreempt(yield, osCurrentTask);
 }
 
 // Blocks the current task until somebody wakes it up or the timeout expires,
@@ -217,22 +236,26 @@ uint8_t osBlock(OsTask **list, OsTick timeout)
         return false;
     }
 
-    osSettle(task);
-
     task->state |= OS_TASK_BLOCKED;
     task->waitList = list;
 
-    if(list)
-        osListInsert(list, task, task->priority);
-
     if(timeout != OS_WAIT_FOREVER)
         osTimerListInsert(task, timeout);
+
+    // whatever calls a function comes last: the less there is to do
+    // afterwards, the less registers have to be preserved for it
+    osSettle(task);
+
+    if(list)
+        osListInsert(list, task, task->priority);
 
     // switch to another task, we are back once somebody wakes us up
     return osDispatch();
 }
 
-void osUnblock(OsTask *task)
+// the task stops waiting for whatever it has been waiting for
+static inline void osDetach(OsTask *task) __attribute__ ((always_inline));
+static inline void osDetach(OsTask *task)
 {
     if(task->waitList) {
         osListRemove(task->waitList, task);
@@ -243,21 +266,27 @@ void osUnblock(OsTask *task)
         osTimerListRemove(task);
 }
 
+void osUnblock(OsTask *task)
+{
+    osDetach(task);
+}
+
 void osReady(OsTask *task)
 {
     task->state = OS_TASK_READY;
     osListInsert(&osReadyList, task, task->priority);
 }
 
+// part of every wake-up, which is why it does not call osUnblock
 void osWake(OsTask *task, uint8_t result)
 {
     task->result = result;
 
-    osUnblock(task);
+    osDetach(task);
     osReady(task);
 }
 
-void osTickHandler(void)
+OS_PORT_TICK_ISR
 {
     OsTask *task;
     OsTick ticks = ++osTicks;
@@ -299,7 +328,7 @@ void osTickHandler(void)
 
     // most of the time there is nobody to switch to, which is not worth a call
     if(osScheduleNeeded(OS_CFG_ROUND_ROBIN))
-        osSchedule(OS_CFG_ROUND_ROBIN);
+        osPreempt(OS_CFG_ROUND_ROBIN, osCurrentTask);
 }
 
 OsTick osTickCount(void)

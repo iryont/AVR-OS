@@ -55,13 +55,16 @@ struct OsMutex;
 typedef struct OsTask OsTask;
 
 struct OsTask {
+    // ready list or the list of tasks waiting for the same object. Comes first:
+    // a pointer to the task is a pointer to the next one as well, which is
+    // what the lists are walked with.
+    OsTask *next;
+
     // stack pointer of a task which is not running and what the task gets back
     // once woken up. Both are used by the context switch, they have to stay here.
     uint8_t *sp;
     uint8_t result;
 
-    // ready list or the list of tasks waiting for the same object
-    OsTask *next;
     OsTask **waitList;
 
     // list of tasks with a timeout
