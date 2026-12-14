@@ -21,7 +21,6 @@
  * THE SOFTWARE.
  */
 
-#include <string.h>
 #include "queue.h"
 #include "memory.h"
 
@@ -46,17 +45,26 @@ static void osQueueAppend(OsQueue *queue, const void *item)
     if(tail >= queue->length)
         tail -= queue->length;
 
-    memcpy(queue->buffer + tail * queue->itemSize, item, queue->itemSize);
+    // counted first: the queue is not needed once the message is copied,
+    // which leaves more registers for the copy itself
     queue->count++;
+    osPortCopy(queue->buffer + tail * queue->itemSize, item, queue->itemSize);
 }
 
-static bool osQueuePut(OsQueue *queue, const void *item, OsTick timeout)
+// a task which wakes somebody up gives the processor away if it has to, an
+// interrupt handler (task = false) leaves it to OS_ISR and it never waits.
+static inline bool osQueuePut(OsQueue *queue, const void *item, OsTick timeout, bool task) __attribute__ ((always_inline));
+static inline bool osQueuePut(OsQueue *queue, const void *item, OsTick timeout, bool task)
 {
     // queue is empty, so whoever waits for it waits for a message
     OsTask *waiter = queue->waiters;
     if(waiter && !queue->count) {
-        memcpy(waiter->wait.item, item, queue->itemSize);
+        osPortCopy(waiter->wait.item, item, queue->itemSize);
         osWake(waiter, true);
+
+        if(task)
+            osSchedule(0);
+
         return true;
     }
 
@@ -73,10 +81,11 @@ static bool osQueuePut(OsQueue *queue, const void *item, OsTick timeout)
     return osBlock(&queue->waiters, timeout);
 }
 
-static bool osQueueGet(OsQueue *queue, void *item, OsTick timeout)
+static inline bool osQueueGet(OsQueue *queue, void *item, OsTick timeout, bool task) __attribute__ ((always_inline));
+static inline bool osQueueGet(OsQueue *queue, void *item, OsTick timeout, bool task)
 {
     if(queue->count) {
-        memcpy(item, queue->buffer + (uint16_t)queue->head * queue->itemSize, queue->itemSize);
+        osPortCopy(item, queue->buffer + (uint16_t)queue->head * queue->itemSize, queue->itemSize);
 
         if(++queue->head == queue->length)
             queue->head = 0;
@@ -84,10 +93,12 @@ static bool osQueueGet(OsQueue *queue, void *item, OsTick timeout)
         queue->count--;
 
         // queue was full if somebody waits for it, now there is a room for one more
-        OsTask *waiter = queue->waiters;
-        if(waiter) {
-            osQueueAppend(queue, waiter->wait.item);
-            osWake(waiter, true);
+        if(queue->waiters) {
+            osQueueAppend(queue, queue->waiters->wait.item);
+            osWake(queue->waiters, true);
+
+            if(task)
+                osSchedule(0);
         }
 
         return true;
@@ -106,8 +117,7 @@ bool osQueueSend(OsQueue *queue, const void *item, OsTick timeout)
     bool sent;
 
     OS_CRITICAL {
-        sent = osQueuePut(queue, item, timeout);
-        osSchedule(0);
+        sent = osQueuePut(queue, item, timeout, true);
     }
 
     return sent;
@@ -115,7 +125,7 @@ bool osQueueSend(OsQueue *queue, const void *item, OsTick timeout)
 
 bool osQueueSendFromISR(OsQueue *queue, const void *item)
 {
-    return osQueuePut(queue, item, OS_NO_WAIT);
+    return osQueuePut(queue, item, OS_NO_WAIT, false);
 }
 
 bool osQueueReceive(OsQueue *queue, void *item, OsTick timeout)
@@ -123,8 +133,7 @@ bool osQueueReceive(OsQueue *queue, void *item, OsTick timeout)
     bool received;
 
     OS_CRITICAL {
-        received = osQueueGet(queue, item, timeout);
-        osSchedule(0);
+        received = osQueueGet(queue, item, timeout, true);
     }
 
     return received;
@@ -132,7 +141,7 @@ bool osQueueReceive(OsQueue *queue, void *item, OsTick timeout)
 
 bool osQueueReceiveFromISR(OsQueue *queue, void *item)
 {
-    return osQueueGet(queue, item, OS_NO_WAIT);
+    return osQueueGet(queue, item, OS_NO_WAIT, false);
 }
 
 uint8_t osQueueCount(OsQueue *queue)

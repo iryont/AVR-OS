@@ -59,6 +59,25 @@ void osPortTickStart(void);
 // stack
 uint8_t *osPortStackInit(uint8_t *top, void (*function)(void*), void *param);
 
+// copies a message. Messages are a few bytes most of the time: calling memcpy
+// takes longer than copying them and the compiler does not make such a loop
+// out of C code.
+static inline void osPortCopy(void *to, const void *from, uint8_t size) __attribute__ ((always_inline));
+static inline void osPortCopy(void *to, const void *from, uint8_t size)
+{
+    if(size) {
+        asm volatile (
+            "1: ld    r0, Z+                \n\t"
+            "   st    X+, r0                \n\t"
+            "   dec   %[size]               \n\t"
+            "   brne  1b                    \n\t"
+            : [size] "+r" (size), "+x" (to), "+z" (from)
+            :
+            : "memory"
+        );
+    }
+}
+
 // context switch, interrupts have to be disabled
 // returns once the previous task is running again, with the result it has been woken up with
 uint8_t osPortSwitch(struct OsTask *next, struct OsTask *prev);
