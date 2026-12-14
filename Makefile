@@ -9,6 +9,8 @@
 #   make flash PROGRAMMER=usbasp # uploads it using a programmer
 #   make flash HEX=file.hex # uploads something else (tests built for the real thing)
 #   make list # disassembly mixed with the source
+#   make sizes # flash and memory taken by every file
+#   make sim # runs it in simavr, the serial port is printed to the console
 #   make test # runs the tests in simavr (python is needed)
 #   make clean
 #
@@ -69,7 +71,7 @@ MKDIR        = mkdir -p $1
 RMDIR        = rm -rf $1
 endif
 
-.PHONY: all size list flash test clean
+.PHONY: all size sizes list flash sim test clean
 
 all: $(TARGET).hex size
 
@@ -101,10 +103,16 @@ $(TARGET).lss: $(TARGET).elf
 size: $(TARGET).elf
 	avr-size $<
 
+sizes: $(OBJECTS)
+	avr-size $^
+
 list: $(TARGET).lss
 
 flash: $(HEX)
 	avrdude -p $(MCU) -c $(PROGRAMMER) $(AVRDUDE_FLAGS) -U flash:w:$(HEX):i
+
+sim: $(TARGET).elf
+	simavr -m $(MCU) -f $(F_CPU:UL=) $<
 
 test:
 	$(PYTHON) tests/run.py
