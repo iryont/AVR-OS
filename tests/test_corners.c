@@ -540,6 +540,17 @@ static void mainTask(void *param)
 
     osPoolFree(&pool, blocks[1]);
     osPoolFree(&pool, blocks[3]);
+
+    // releasing nothing (what osPoolAlloc returns once the pool is empty) is
+    // as harmless as free(NULL) is. Nothing is written to where it points:
+    // registers are located there, and the one the compiler counts on being
+    // zero is right where a pointer to the next free block would end up.
+    osPoolFree(&pool, NULL);
+
+    uint8_t zero;
+    __asm__ volatile ("mov %0, r1\n\tclr r1" : "=r" (zero));
+    TEST_ASSERT(zero == 0);
+
     TEST_ASSERT(osPoolAlloc(&pool) == blocks[3]);
     TEST_ASSERT(osPoolAlloc(&pool) == blocks[1]);
     TEST_ASSERT(osPoolAlloc(&pool) == NULL);

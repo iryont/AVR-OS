@@ -52,6 +52,10 @@ void *osPoolAlloc(OsPool *pool)
 
 void osPoolFree(OsPool *pool, void *block)
 {
+    // nothing to release, which is what osPoolAlloc returns once the pool is empty
+    if(!block)
+        return;
+
     OS_CRITICAL {
         *(void**)block = pool->free;
         pool->free = block;
