@@ -1,0 +1,56 @@
+# runs the tests on every push, twice: with the compiler the system is developed
+# with (a pinned archive, verified by its checksum) and with the much older one
+# Ubuntu comes with. The simulator comes from Ubuntu both times.
+
+name: Tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  current:
+    name: avr-gcc 16.1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      AVR_GCC_URL: https://github.com/ZakKemble/avr-gcc-build/releases/download/v16.1.0-1/avr-gcc-16.1.0-x64-linux.tar.bz2
+      AVR_GCC_SHA256: 8621ecc6514df50202b58b23b0f8f72f0e535ec35ee40426194e9a15c57692f6
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install simavr
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends simavr
+
+      - name: Install avr-gcc
+        run: |
+          curl -sSL --fail -o "$RUNNER_TEMP/avr-gcc.tar.bz2" "$AVR_GCC_URL"
+          echo "$AVR_GCC_SHA256  $RUNNER_TEMP/avr-gcc.tar.bz2" | sha256sum --check
+          mkdir "$RUNNER_TEMP/avr-gcc"
+          tar -xjf "$RUNNER_TEMP/avr-gcc.tar.bz2" -C "$RUNNER_TEMP/avr-gcc" --strip-components=1
+          echo "$RUNNER_TEMP/avr-gcc/bin" >> "$GITHUB_PATH"
+
+      - name: Tests
+        run: |
+          avr-gcc --version | head -1
+          python3 tests/run.py
+
+  packaged:
+    name: avr-gcc 7.3 of Ubuntu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install avr-gcc and simavr
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-avr avr-libc simavr
+
+      - name: Tests
+        run: |
+          avr-gcc --version | head -1
+          python3 tests/run.py
