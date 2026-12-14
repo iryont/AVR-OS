@@ -161,6 +161,12 @@ the task waits for the next tick instead, everything else stays the same. Handle
 `FromISR` suffix (and to those which never wait, like `osPoolAlloc`) and they must not enable interrupts
 before calling them. Handlers which do not use the system at all are free to do whatever they want.
 
+Waking a task up means two context switches, there and back: about 750 cycles for every interrupt which does it
+(47 microseconds at 16 MHz). That is nothing for a button, a packet or a line of text and too much for every byte
+of a fast serial port: the handler above takes more than half of the processor at 115200 baud. A handler which
+collects the bytes and wakes the task up once a line is complete takes about 110 cycles per byte instead, which
+is what `examples/uart.c` does.
+
 ### Configuration
 Options are located in `system/config.h`, all of them can be set by the compiler as well (`-DOS_CFG_TICK_HZ=100`).
 

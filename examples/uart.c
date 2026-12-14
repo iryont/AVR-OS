@@ -21,30 +21,71 @@
  * THE SOFTWARE.
  */
 
-// serial port: an interrupt handler which passes received bytes to a task
-// and a mutex which keeps lines printed by different tasks in one piece.
+// serial port driven by interrupts in both directions. Handlers deal with
+// bytes, tasks deal with lines: waking a task up takes two context switches,
+// which is too much to pay for every single byte (see "Interrupts" in the
+// README). Nobody keeps the processor busy while a line is on its way out
+// and a mutex keeps lines printed by different tasks in one piece.
 
+#include <string.h>
 #include "../system/system.h"
 
 #define BAUD 57600
 #include <util/setbaud.h>
 
+// the longest line there is to receive, the zero which ends it included
+#define LINE_SIZE 40
+
 static uint8_t memoryEcho[OS_TASK_MEMORY(128)];
 static uint8_t memoryClock[OS_TASK_MEMORY(128)];
 
-static OsQueue received;
-static uint8_t receivedMemory[OS_QUEUE_MEMORY(sizeof(char), 32)];
+// lines which have been received, up to four of them wait for the task
+static OsQueue lines;
+static uint8_t linesMemory[OS_QUEUE_MEMORY(LINE_SIZE, 4)];
+
+// what is left of the line which is being sent, the semaphore is given
+// once there is nothing left
+static const char *volatile sending;
+static OsSemaphore sent;
 
 static OsMutex output;
 
-// the handler is as short as it gets, the work is done by the task. Thanks
-// to OS_ISR the task runs as soon as the handler returns, not a tick later.
+// collects a line and passes it on once it is complete. Thanks to OS_ISR
+// the task runs as soon as the handler returns, not a tick later.
 OS_ISR(USART0_RX_vect)
 {
+    static char line[LINE_SIZE];
+    static uint8_t length = 0;
+
     char byte = UDR0;
 
-    // the byte is lost if the queue is full, handlers never wait
-    osQueueSendFromISR(&received, &byte);
+    if(byte != '\r' && byte != '\n') {
+        // whatever does not fit is dropped
+        if(length < LINE_SIZE - 1)
+            line[length++] = byte;
+    } else if(length) {
+        // an empty line is skipped, which is what \n makes when it follows \r
+        line[length] = 0;
+        length = 0;
+
+        // the line is lost if the queue is full, handlers never wait
+        osQueueSendFromISR(&lines, line);
+    }
+}
+
+// the transmitter is ready for the next byte
+OS_ISR(USART0_UDRE_vect)
+{
+    char byte = *sending;
+
+    if(byte) {
+        UDR0 = byte;
+        sending++;
+    } else {
+        // nothing left: the interrupt would come over and over again
+        UCSR0B &= ~(1 << UDRIE0);
+        osSemaphoreGiveFromISR(&sent);
+    }
 }
 
 static void uartInit(void)
@@ -61,19 +102,15 @@ static void uartInit(void)
     UCSR0B = (1 << RXEN0) | (1 << TXEN0) | (1 << RXCIE0);
 }
 
-static void uartWrite(char byte)
-{
-    while(!(UCSR0A & (1 << UDRE0)));
-    UDR0 = byte;
-}
-
 static void print(const char *text)
 {
     // one line at a time
     osMutexLock(&output);
 
-    while(*text)
-        uartWrite(*text++);
+    // the handler takes it from here, we sleep until it is done
+    sending = text;
+    UCSR0B |= (1 << UDRIE0);
+    osSemaphoreTake(&sent, OS_WAIT_FOREVER);
 
     osMutexUnlock(&output);
 }
@@ -82,25 +119,15 @@ static void echo(void *parameters)
 {
     (void)parameters;
 
-    char line[48] = "echo: ";
-    uint8_t length = 6;
+    // lines are received right behind the prefix
+    char text[6 + LINE_SIZE + 2] = "echo: ";
 
     while(1) {
-        // sleeps until there is something to read
-        char byte;
-        osQueueReceive(&received, &byte, OS_WAIT_FOREVER);
+        // sleeps until there is a whole line to deal with
+        osQueueReceive(&lines, text + 6, OS_WAIT_FOREVER);
 
-        if(byte != '\r' && byte != '\n' && length < sizeof(line) - 3) {
-            line[length++] = byte;
-            continue;
-        }
-
-        line[length++] = '\r';
-        line[length++] = '\n';
-        line[length] = 0;
-        print(line);
-
-        length = 6;
+        strcat(text, "\r\n");
+        print(text);
     }
 }
 
@@ -129,9 +156,11 @@ static void clock(void *parameters)
 int main(void)
 {
     osInit();
-    uartInit();
 
-    osQueueInit(&received, receivedMemory, sizeof(char), 32);
+    osQueueInit(&lines, linesMemory, LINE_SIZE, 4);
+    osSemaphoreInit(&sent, 0, 1);
+
+    uartInit();
 
     // whoever deals with the input is the more important one
     osTaskCreate(echo, NULL, memoryEcho, sizeof(memoryEcho), 2);
