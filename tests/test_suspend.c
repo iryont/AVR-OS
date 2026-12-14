@@ -26,8 +26,12 @@
 
 // VARIANT: noaging -DOS_CFG_AGING=0
 // VARIANT: minimal -DOS_CFG_AGING=0 -DOS_CFG_MUTEX_INHERITANCE=0 -DOS_CFG_STACK_CHECK=0 -DOS_CFG_DYNAMIC=0 -DOS_CFG_TIMERS=0
+// VARIANT: tick32 -DOS_CFG_TICK_32BIT=1
+// VARIANT: overflow -DOS_CFG_TICK_START=65400
 
 #include "test.h"
+
+#define PERIOD 100
 
 static uint8_t memoryMain[OS_TASK_MEMORY(TEST_STACK)];
 static uint8_t memory[OS_TASK_MEMORY(TEST_STACK)];
@@ -277,12 +281,87 @@ static void waiting(void)
     TEST_ASSERT(mutex.owner == NULL && mutex.waiters == NULL);
 }
 
+// suspended while it sleeps until its time comes
+
+static volatile uint16_t rounds = 0;
+
+static uint16_t count(void)
+{
+    uint16_t value;
+
+    OS_CRITICAL {
+        value = rounds;
+    }
+
+    return value;
+}
+
+static void periodic(void *param)
+{
+    (void)param;
+
+    OsTick wake = osTickCount();
+
+    while(1) {
+        osDelayUntil(&wake, PERIOD);
+
+        OS_CRITICAL {
+            rounds++;
+        }
+    }
+}
+
+// a periodic task which gets suspended and resumed while it sleeps stays a
+// periodic task: it does its job once per period, not all the time.
+static void sleeping(void)
+{
+    // we are woken up right after the tick, the task starts with the same one
+    osDelay(1);
+    task = osTaskCreate(periodic, NULL, memory, sizeof(memory), 5);
+    osDelay(1);
+
+    // two periods and a half later
+    osDelay(250);
+    TEST_ASSERT(count() == 2);
+    TEST_ASSERT(osTaskGetState(task) == OS_TASK_BLOCKED);
+
+    // it sleeps for another 50 ticks: stopped for a while, back long before it is due
+    osTaskSuspend(task);
+    osDelay(10);
+    osTaskResume(task);
+    osDelay(5);
+
+    // resumed too early it either goes back to sleep or does its job once, ahead of time
+    testNumber("rounds right after resume", count() - 2);
+    TEST_ASSERT(count() - 2 <= 1);
+
+    // 600 ticks since it has started: rounds at 300, 400 and 500 on top of the two above
+    osDelay(330);
+    testNumber("rounds after 6 periods", count());
+    TEST_ASSERT(count() >= 5 && count() <= 6);
+
+    // a task which has been away for too long is late: it does not wait
+    // for what is gone, it makes up for it and carries on as before
+    osTaskSuspend(task);
+    osDelay(250);
+    osTaskResume(task);
+    osDelay(5);
+
+    uint16_t before = count();
+    testNumber("rounds after being away", before);
+    TEST_ASSERT(before >= 8 && before <= 9);
+
+    osDelay(200);
+    TEST_ASSERT(count() == before + 2);
+}
+
 static void mainTask(void *param)
 {
     (void)param;
 
     woken();
     waiting();
+    sleeping();
 
     testPass();
 }

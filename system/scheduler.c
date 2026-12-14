@@ -330,12 +330,15 @@ void osDelayUntil(OsTick *previous, OsTick period)
 {
     OS_CRITICAL {
         OsTick wake = *previous + period;
-        OsTick left = wake - osTicks;
+        OsTick left;
 
         *previous = wake;
 
-        // do not wait at all if we are late already
-        if((OsTick)(left - 1) < period)
+        // do not wait at all if we are late already. A task which wakes up
+        // ahead of time (suspended and resumed) goes back to sleep: it would
+        // be taken for a late one otherwise, now and every time after that.
+        // (the idle task does not sleep, no matter how many times it is told to)
+        while((OsTick)((left = wake - osTicks) - 1) < period && osCurrentTask != &osIdleTask)
             osBlock(NULL, left);
     }
 }
