@@ -162,8 +162,13 @@ uint8_t osDispatch(void)
 
 #if OS_CFG_STACK_CHECK
     // comes first, so there is nothing to be preserved while the hook is
-    // called: the task is read once again afterwards, on that path only
-    if(*prev->stack != OS_STACK_FILL) {
+    // called: the task is read once again afterwards, on that path only.
+    // either the last byte of the stack has been used, or there is no room
+    // left for what is about to be saved. The latter is known before any
+    // harm is done and it does not need that byte to be touched: a frame
+    // which is big enough takes the stack pointer right out of the stack.
+    uint8_t *stack = prev->stack;
+    if(*stack != OS_STACK_FILL || (uint8_t*)SP < stack + OS_CONTEXT_SIZE) {
         osStackOverflowHook(prev);
         prev = osCurrentTask;
     }
