@@ -57,9 +57,8 @@ uint8_t osEventWait(OsEvent *event, uint8_t flags, uint8_t options, OsTick timeo
             task->wait.event.flags = flags;
             task->wait.event.options = options;
 
-            // flags we were waiting for are replaced with the flags we got
-            if(osBlock(&event->waiters, timeout))
-                matched = task->wait.event.flags;
+            // flags we got are what we are woken up with, zero if there were none
+            matched = osBlock(&event->waiters, timeout);
         }
     }
 
@@ -82,8 +81,7 @@ void osEventSetFromISR(OsEvent *event, uint8_t flags)
             if(!(options & OS_EVENT_KEEP))
                 event->flags &= ~matched;
 
-            task->wait.event.flags = matched;
-            osWake(task, true);
+            osWake(task, matched);
         }
 
         task = next;
@@ -93,8 +91,13 @@ void osEventSetFromISR(OsEvent *event, uint8_t flags)
 void osEventSet(OsEvent *event, uint8_t flags)
 {
     OS_CRITICAL {
-        osEventSetFromISR(event, flags);
-        osSchedule(0);
+        // nobody waiting means nobody to wake up and nobody to give the processor to
+        if(event->waiters) {
+            osEventSetFromISR(event, flags);
+            osSchedule(0);
+        } else {
+            event->flags |= flags;
+        }
     }
 }
 

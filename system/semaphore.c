@@ -47,20 +47,33 @@ bool osSemaphoreTake(OsSemaphore *semaphore, OsTick timeout)
     return taken;
 }
 
-void osSemaphoreGiveFromISR(OsSemaphore *semaphore)
+// true if a task has been woken up
+static inline bool osSemaphoreRelease(OsSemaphore *semaphore) __attribute__ ((always_inline));
+static inline bool osSemaphoreRelease(OsSemaphore *semaphore)
 {
     // goes straight to the most important task waiting for it, if there is one
-    if(semaphore->waiters)
+    if(semaphore->waiters) {
         osWake(semaphore->waiters, true);
-    else if(semaphore->count < semaphore->limit)
+        return true;
+    }
+
+    if(semaphore->count < semaphore->limit)
         semaphore->count++;
+
+    return false;
+}
+
+void osSemaphoreGiveFromISR(OsSemaphore *semaphore)
+{
+    osSemaphoreRelease(semaphore);
 }
 
 void osSemaphoreGive(OsSemaphore *semaphore)
 {
     OS_CRITICAL {
-        osSemaphoreGiveFromISR(semaphore);
-        osSchedule(0);
+        // nobody woken up means nobody to give the processor to
+        if(osSemaphoreRelease(semaphore))
+            osSchedule(0);
     }
 }
 
