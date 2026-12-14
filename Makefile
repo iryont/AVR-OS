@@ -75,7 +75,17 @@ all: $(TARGET).hex size
 $(BUILD):
 	$(call MKDIR,$(BUILD))
 
-$(BUILD)/%.o: %.c | $(BUILD)
+# Options the objects have been built with. Objects built for another clock or
+# another configuration do not fit the new ones (the size of a task depends on
+# it), so everything is built again once the options change.
+ifneq ($(strip $(file <$(BUILD)/options)),$(strip $(CFLAGS)))
+.PHONY: $(BUILD)/options
+endif
+
+$(BUILD)/options: | $(BUILD)
+	$(file >$@,$(CFLAGS))
+
+$(BUILD)/%.o: %.c $(BUILD)/options | $(BUILD)
 	avr-gcc $(CFLAGS) -c $< -o $@
 
 $(TARGET).elf: $(OBJECTS)
