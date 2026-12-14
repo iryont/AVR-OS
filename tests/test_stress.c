@@ -124,7 +124,9 @@ static void consumer(void *param)
     while(1) {
         Message message;
         if(!osQueueReceive(&queue, &message, 100)) {
-            if(!running)
+            // the last one to leave: a producer which has been kept away from
+            // the processor for a while is still about to send its message
+            if(!running && osTaskGetState(producers[0]) == OS_TASK_DEAD && osTaskGetState(producers[1]) == OS_TASK_DEAD)
                 break;
 
             continue;
