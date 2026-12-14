@@ -124,38 +124,38 @@ static void mainTask(void *param)
     // nobody to yield to
     MEASURE(cycles, osYield());
     testNumber("yield, no switch", cycles - overhead);
-    TEST_ASSERT_FAST(cycles - overhead < 80);
+    TEST_ASSERT_FAST(cycles - overhead < 45);
 
     // two tasks yielding to each other: there and back again
     OsTask *task = osTaskCreate(yielder, NULL, memory[0], sizeof(memory[0]), 10);
     MEASURE(cycles, osYield());
     testNumber("yield, two switches", cycles - overhead);
-    TEST_ASSERT_FAST(cycles - overhead < 600);
+    TEST_ASSERT_FAST(cycles - overhead < 540);
     osTaskDelete(task);
 
     // uncontended objects
     MEASURE(cycles, osMutexLock(&mutex); osMutexUnlock(&mutex));
     testNumber("mutex lock + unlock", cycles - overhead);
-    TEST_ASSERT_FAST(cycles - overhead < 260);
+    TEST_ASSERT_FAST(cycles - overhead < 160);
 
     osSemaphoreInit(&semaphore, 0, 1);
     MEASURE(cycles, osSemaphoreGive(&semaphore); osSemaphoreTake(&semaphore, OS_NO_WAIT));
     testNumber("semaphore give + take", cycles - overhead);
-    TEST_ASSERT_FAST(cycles - overhead < 150);
+    TEST_ASSERT_FAST(cycles - overhead < 75);
 
     uint16_t message = 0;
     osQueueInit(&queue, queueBuffer, sizeof(uint16_t), 4);
     MEASURE(cycles, osQueueSend(&queue, &message, OS_NO_WAIT); osQueueReceive(&queue, &message, OS_NO_WAIT));
     testNumber("queue send + receive", cycles - overhead);
-    TEST_ASSERT_FAST(cycles - overhead < 430);
+    TEST_ASSERT_FAST(cycles - overhead < 245);
 
     // more important task waiting for us: wake it up, let it run, get back here
     task = osTaskCreate(taker, NULL, memory[0], sizeof(memory[0]), 20);
     MEASURE(cycles, stamp = testCycles(); osSemaphoreGive(&semaphore));
     testNumber("semaphore give to wake-up", wakeup);
     testNumber("semaphore give, two switches", cycles - overhead);
-    TEST_ASSERT_FAST(wakeup < 480);
-    TEST_ASSERT_FAST(cycles - overhead < 800);
+    TEST_ASSERT_FAST(wakeup < 430);
+    TEST_ASSERT_FAST(cycles - overhead < 730);
     osTaskDelete(task);
 
     wakeup = 0xffff;
@@ -163,8 +163,8 @@ static void mainTask(void *param)
     MEASURE(cycles, stamp = testCycles(); osQueueSend(&queue, &message, OS_NO_WAIT));
     testNumber("queue send to wake-up", wakeup);
     testNumber("queue send, two switches", cycles - overhead);
-    TEST_ASSERT_FAST(wakeup < 620);
-    TEST_ASSERT_FAST(cycles - overhead < 950);
+    TEST_ASSERT_FAST(wakeup < 475);
+    TEST_ASSERT_FAST(cycles - overhead < 790);
     osTaskDelete(task);
 
     // interrupt to the task which handles it: from the moment the interrupt
@@ -183,20 +183,40 @@ static void mainTask(void *param)
     osTaskDelete(task);
 
     testNumber("interrupt to task", best);
-    TEST_ASSERT_FAST(best < 520);
+    TEST_ASSERT_FAST(best < 425);
 
     // cost of the tick when there is nothing to do. We are woken up right
-    // after the tick, the loop below takes two ticks and a half.
-    osDelay(1);
+    // after a tick and the loop below takes a tick and a half, so there is
+    // exactly one tick to pay for. Once in a while the aging pass comes with
+    // it: enough ticks are measured to tell one from the other, every other
+    // tick at a time (the other half of them gets its turn in the middle).
+    uint16_t iterations = F_CPU / OS_CFG_TICK_HZ / 4 * 3 / 2;
+    uint16_t tick = 0xffff;
+    uint16_t aging = 0;
 
-    uint16_t iterations = F_CPU / OS_CFG_TICK_HZ / 4 * 5 / 2;
-    uint16_t before = testCycles();
-    _delay_loop_2(iterations);
-    cycles = testCycles() - before;
+    for(uint16_t i = 0; i < 2 * OS_CFG_AGING_TICKS; i++) {
+        osDelay(i == OS_CFG_AGING_TICKS ? 2 : 1);
 
-    uint16_t tick = (cycles - iterations * 4 - overhead) / 2;
+        uint16_t before = testCycles();
+        _delay_loop_2(iterations);
+        cycles = testCycles() - before - iterations * 4 - overhead;
+
+        if(cycles < tick)
+            tick = cycles;
+
+        if(cycles > aging)
+            aging = cycles;
+    }
+
     testNumber("tick, nothing to do", tick);
-    TEST_ASSERT_FAST(tick < 190);
+    TEST_ASSERT_FAST(tick < 150);
+
+#if OS_CFG_AGING
+    testNumber("tick with the aging pass", aging);
+    TEST_ASSERT_FAST(aging < 160);
+#else
+    TEST_ASSERT(aging == tick);
+#endif
 
     testNumber("size of a task", sizeof(OsTask));
     testNumber("size of a mutex", sizeof(OsMutex));
