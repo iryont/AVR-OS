@@ -5,6 +5,7 @@
 #   make APP="app/main.c app/uart.c" # an application made of several files, named after the first one
 #   make MCU=atmega1284p F_CPU=20000000UL
 #   make OPTIONS="-DOS_CFG_TICK_HZ=100 -DOS_CFG_AGING=0"
+#   make OPTIMIZE="-Os -flto" # smaller and a bit faster
 #   make flash PORT=COM3 # uploads it using the bootloader of Arduino Mega 2560
 #   make flash PROGRAMMER=usbasp # uploads it using a programmer
 #   make flash HEX=file.hex # uploads something else (tests built for the real thing)
@@ -21,6 +22,7 @@ MCU         ?= atmega2560
 F_CPU       ?= 16000000UL
 APP         ?= main.c
 OPTIONS     ?=
+OPTIMIZE    ?= -Os
 
 # avrdude
 PROGRAMMER  ?= wiring
@@ -44,9 +46,10 @@ OBJECTS     := $(addprefix $(BUILD)/,$(notdir $(SOURCES:.c=.o)))
 
 VPATH       := $(sort $(dir $(SOURCES)))
 
-CFLAGS      := -mmcu=$(MCU) -DF_CPU=$(F_CPU) $(OPTIONS) -Os -std=gnu11 -g -Wall -Wextra \
+# the linker is told how to optimize as well, that is where the code is generated with -flto
+CFLAGS      := -mmcu=$(MCU) -DF_CPU=$(F_CPU) $(OPTIONS) $(OPTIMIZE) -std=gnu11 -g -Wall -Wextra \
                -ffunction-sections -fdata-sections -MMD -MP
-LDFLAGS     := -mmcu=$(MCU) -Wl,--gc-sections -Wl,-Map=$(TARGET).map
+LDFLAGS     := -mmcu=$(MCU) $(OPTIMIZE) -Wl,--gc-sections -Wl,-Map=$(TARGET).map
 
 # A bootloader is reached through a serial port and the flash is not ours to erase.
 # A programmer finds its way on its own (add whatever it needs to AVRDUDE_FLAGS).
