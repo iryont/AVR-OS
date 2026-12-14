@@ -287,12 +287,25 @@ static void checkProgress(void)
     uint8_t a = progressA;
     uint8_t b = progressB;
     uint8_t c = progressC;
+    uint8_t moved = 0;
 
-    osDelay(50);
+    // the counters have 8 bits only, which is enough to get all the way
+    // around and back to the very same value. A counter which seems to be
+    // stuck gets a second look a moment later: it is not there twice.
+    for(uint8_t i = 0; i < 2 && moved != 0x07; i++) {
+        osDelay(i ? 7 : 50);
 
-    TEST_ASSERT(progressA != a);
-    TEST_ASSERT(progressB != b);
-    TEST_ASSERT(progressC != c);
+        if(progressA != a)
+            moved |= 0x01;
+
+        if(progressB != b)
+            moved |= 0x02;
+
+        if(progressC != c)
+            moved |= 0x04;
+    }
+
+    TEST_ASSERT(moved == 0x07);
 }
 
 static void mainTask(void *param)
