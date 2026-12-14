@@ -271,11 +271,17 @@ void osTickHandler(void)
         osTimerTick(ticks);
 #endif
 
-#if OS_CFG_AGING
+#if OS_CFG_AGING || OS_CFG_MUTEX_INHERITANCE
     // priority gained by aging is good for a single tick. Without that, tasks
     // would have to outgrow each other over and over again to get their turn.
-    osSettle(osCurrentTask);
+    // so is the priority inherited from a task which does not wait for the
+    // mutex anymore: it gave up just now, it is gone or it is less important.
+    task = osCurrentTask;
+    if(task->priority != task->basePriority)
+        task->priority = osInheritedPriority(task);
+#endif
 
+#if OS_CFG_AGING
     // tasks which have no chance to run as long as the current one does are
     // getting more important. Tasks as important as the current one are left
     // alone, they take turns with it anyway (unless round robin is disabled).
