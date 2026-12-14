@@ -50,7 +50,8 @@ void osMutexUnlock(OsMutex *mutex);
 
 static inline void osMutexLock(OsMutex *mutex)
 {
-    osMutexTryLock(mutex, OS_WAIT_FOREVER);
+    // a task which gets suspended stops waiting, without the mutex: try again
+    while(!osMutexTryLock(mutex, OS_WAIT_FOREVER));
 }
 
 #if OS_CFG_MUTEX_INHERITANCE

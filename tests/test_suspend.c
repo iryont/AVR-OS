@@ -213,11 +213,76 @@ static void woken(void)
     TEST_ASSERT(lost == 0);
 }
 
+// suspended while it waits for a mutex
+
+static volatile uint8_t inside = 0;
+static volatile uint8_t owned = 0xff;
+static volatile uint8_t both = 0;
+
+static void visitor(void *param)
+{
+    (void)param;
+
+    osMutexLock(&mutex);
+
+    // nobody else is here as long as the mutex is ours
+    owned = mutex.owner == osTaskCurrent();
+    if(inside)
+        both = 1;
+
+    inside++;
+    osDelay(2);
+    inside--;
+
+    osMutexUnlock(&mutex);
+}
+
+// osMutexLock waits as long as it takes: whoever is past it owns the mutex,
+// also when the task has been suspended and resumed while it was waiting.
+static void waiting(void)
+{
+    // we are woken up right after the tick
+    osDelay(1);
+
+    osMutexLock(&mutex);
+    inside++;
+
+    // less important than we are, it waits for the mutex
+    task = osTaskCreate(visitor, NULL, memory, sizeof(memory), 5);
+    osDelay(1);
+    TEST_ASSERT(osTaskGetState(task) == OS_TASK_BLOCKED);
+    TEST_ASSERT(mutex.waiters == task);
+
+    // stopped for a while, the mutex is still ours once it is back
+    osTaskSuspend(task);
+    osDelay(1);
+    osTaskResume(task);
+    osDelay(1);
+
+    testNumber("owner past the lock", owned);
+    testNumber("both inside", both);
+
+    TEST_ASSERT(mutex.owner == osTaskCurrent());
+    TEST_ASSERT(!both);
+    TEST_ASSERT(owned == 0xff);
+
+    // it gets the mutex once we are done with it
+    inside--;
+    osMutexUnlock(&mutex);
+    osDelay(5);
+
+    TEST_ASSERT(owned == 1);
+    TEST_ASSERT(!both);
+    TEST_ASSERT(osTaskGetState(task) == OS_TASK_DEAD);
+    TEST_ASSERT(mutex.owner == NULL && mutex.waiters == NULL);
+}
+
 static void mainTask(void *param)
 {
     (void)param;
 
     woken();
+    waiting();
 
     testPass();
 }
