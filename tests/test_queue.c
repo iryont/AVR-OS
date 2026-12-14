@@ -199,7 +199,10 @@ static void mainTask(void *param)
 
     TEST_ASSERT(osQueueCount(&queue) == 0);
 
-    // message sent while we wait for it
+    // message sent while we wait for it. Counted from the beginning of a tick:
+    // the task which sends it must not find itself in the next one already,
+    // which is where a slow build got after all the messages above.
+    osDelay(1);
     tasks[0] = osTaskCreate(late, NULL, memory[0], sizeof(memory[0]), 1);
     start = osTickCount();
     TEST_ASSERT(osQueueReceive(&queue, &got, 100));
