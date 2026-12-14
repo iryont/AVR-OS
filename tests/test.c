@@ -22,11 +22,12 @@
  */
 
 #include <avr/sleep.h>
-#include <util/delay.h>
 #include <util/delay_basic.h>
 #include "test.h"
 
 #ifdef TEST_HARDWARE
+
+#include <util/delay.h>
 
 // the real thing: text goes to the serial port (57600 8N1) and the result is
 // shown by the LED as well, slow blinking means pass and fast one means fail.
