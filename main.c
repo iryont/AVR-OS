@@ -42,10 +42,10 @@ static OsQueue queue;
 static uint8_t queueMemory[OS_QUEUE_MEMORY(sizeof(uint16_t), 3)];
 
 // both numbers are changed together, so they are equal whenever the mutex is ours
-volatile uint16_t a = 0;
-volatile uint16_t b = 0;
+static volatile uint16_t a = 0;
+static volatile uint16_t b = 0;
 
-void task01(void* parameters)
+static void task01(void *parameters)
 {
     (void)parameters;
 
@@ -60,7 +60,7 @@ void task01(void* parameters)
     }
 }
 
-void task02(void* parameters)
+static void task02(void *parameters)
 {
     (void)parameters;
 
@@ -75,7 +75,7 @@ void task02(void* parameters)
     }
 }
 
-void task03(void* parameters)
+static void task03(void *parameters)
 {
     (void)parameters;
 
@@ -95,7 +95,7 @@ void task03(void* parameters)
     }
 }
 
-void task04(void* parameters)
+static void task04(void *parameters)
 {
     (void)parameters;
 
