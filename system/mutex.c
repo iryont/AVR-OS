@@ -46,57 +46,72 @@ static void osMutexOwn(OsMutex *mutex, OsTask *task)
 #endif
 }
 
+#if OS_CFG_MUTEX_INHERITANCE
+// kept apart from osMutexTryLock: registers it needs would be saved by
+// every lock otherwise, including the ones which do not wait at all
+static bool osMutexWait(OsMutex *mutex, OsTick timeout) __attribute__ ((noinline));
+#endif
+
+static bool osMutexWait(OsMutex *mutex, OsTick timeout)
+{
+#if OS_CFG_MUTEX_INHERITANCE
+    OsTask *task = osCurrentTask;
+
+    // the owner must not be held back by tasks less important than we are
+    osPriorityRaise(mutex->owner, task->priority);
+
+    // flag is kept by osBlock, that is how others know we wait for a mutex
+    task->state |= OS_TASK_MUTEX;
+#endif
+
+    // the mutex is handed over to us by the task which unlocks it
+    bool locked = osBlock(&mutex->waiters, timeout);
+
+#if OS_CFG_MUTEX_INHERITANCE
+    // we gave up, the owner does not have to hurry because of us anymore
+    if(!locked && mutex->owner) {
+        OsTask *owner = mutex->owner;
+        uint8_t priority = osInheritedPriority(owner);
+
+        if(priority < owner->priority) {
+            owner->priority = priority;
+            osRequeue(owner);
+        }
+    }
+#endif
+
+    return locked;
+}
+
 bool osMutexTryLock(OsMutex *mutex, OsTick timeout)
 {
     bool locked = true;
 
     OS_CRITICAL {
-        OsTask *task = osCurrentTask;
-
-        if(!mutex->owner) {
-            osMutexOwn(mutex, task);
-        } else if(timeout == OS_NO_WAIT) {
+        if(!mutex->owner)
+            osMutexOwn(mutex, osCurrentTask);
+        else if(timeout == OS_NO_WAIT)
             locked = false;
-        } else {
-#if OS_CFG_MUTEX_INHERITANCE
-            // the owner must not be held back by tasks less important than we are
-            osPriorityRaise(mutex->owner, task->priority);
-
-            // flag is kept by osBlock, that is how others know we wait for a mutex
-            task->state |= OS_TASK_MUTEX;
-#endif
-
-            // the mutex is handed over to us by the task which unlocks it
-            locked = osBlock(&mutex->waiters, timeout);
-
-#if OS_CFG_MUTEX_INHERITANCE
-            // we gave up, the owner does not have to hurry because of us anymore
-            if(!locked && mutex->owner) {
-                OsTask *owner = mutex->owner;
-                uint8_t priority = osInheritedPriority(owner);
-
-                if(priority < owner->priority) {
-                    owner->priority = priority;
-                    osRequeue(owner);
-                }
-            }
-#endif
-        }
+        else
+            locked = osMutexWait(mutex, timeout);
     }
 
     return locked;
 }
 
-// hand the mutex over to the most important task waiting for it
-static void osMutexPass(OsMutex *mutex)
+// hand the mutex over to the most important task waiting for it,
+// true if there was one
+static bool osMutexPass(OsMutex *mutex)
 {
     OsTask *waiter = mutex->waiters;
     if(waiter) {
         osMutexOwn(mutex, waiter);
         osWake(waiter, true);
-    } else {
-        mutex->owner = NULL;
+        return true;
     }
+
+    mutex->owner = NULL;
+    return false;
 }
 
 #if OS_CFG_MUTEX_INHERITANCE
@@ -129,14 +144,19 @@ void osMutexUnlock(OsMutex *mutex)
                 *owned = mutex->nextOwned;
 #endif
 
-            osMutexPass(mutex);
+            bool schedule = osMutexPass(mutex);
 
 #if OS_CFG_MUTEX_INHERITANCE
             // back to our own priority, unless another mutex says otherwise
-            task->priority = osInheritedPriority(task);
+            if(schedule || task->priority != task->basePriority) {
+                task->priority = osInheritedPriority(task);
+                schedule = true;
+            }
 #endif
 
-            osSchedule(0);
+            // nobody gets ahead of us unless we woke somebody up or became less important
+            if(schedule)
+                osSchedule(0);
         }
     }
 }
