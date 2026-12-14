@@ -26,6 +26,10 @@
 
 #include "../system/system.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 // tests are firmwares executed by simavr (see run.py). Text goes to the
 // console of the simulator, the result of a test is its exit code.
 
@@ -64,5 +68,9 @@ void testInterruptStop(void);
 // number of processor cycles, overflows every 65536
 void testCyclesStart(void);
 #define testCycles() TCNT3
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

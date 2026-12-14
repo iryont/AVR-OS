@@ -56,8 +56,10 @@ TARGETS = {
     "atmega1284p": 20000000,
 }
 
+# -std=gnu11 is added for tests written in C only: the compiler refuses it for C++,
+# and a standard of C++ for the C sources which are compiled along with the test
 CFLAGS = [
-    "-Os", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-g",
+    "-Os", "-Wall", "-Wextra", "-Werror", "-g",
     "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
 ]
 
@@ -128,6 +130,7 @@ def run(job, gcc, simavr, build, cflags, clock):
     sources.append(job.test)
 
     command = [gcc, "-mmcu=" + job.mcu, "-DF_CPU=%dUL" % (clock or TARGETS[job.mcu])]
+    command += [] if job.test.endswith(".cpp") else ["-std=gnu11"]
     command += CFLAGS + cflags + (SIMAVR_FLAGS if job.simulate else []) + job.flags + sources + ["-o", elf]
 
     compiled = subprocess.run(command, capture_output=True, text=True)
@@ -193,7 +196,7 @@ def main():
         sys.exit("avr-gcc or simavr not found, add them to PATH or use --toolchain and --simavr")
 
     jobs = []
-    for test in sorted(glob.glob(os.path.join(ROOT, "tests", "test_*.c"))):
+    for test in sorted(glob.glob(os.path.join(ROOT, "tests", "test_*.c")) + glob.glob(os.path.join(ROOT, "tests", "test_*.cpp"))):
         if arguments.filters and not any(name in os.path.basename(test) for name in arguments.filters):
             continue
 
